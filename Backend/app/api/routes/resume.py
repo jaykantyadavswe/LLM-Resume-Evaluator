@@ -1,5 +1,7 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.services.file_extractor import extract_text
+from app.api.services.file_extractor import extract_text
+from app.api.services.resume_analyzer import analyze_resume
+
 router = APIRouter(
     prefix="/resume",
     tags=["Resume"]
@@ -8,7 +10,6 @@ router = APIRouter(
 
 
 @router.post("/upload")
-
 async def upload_resume(file: UploadFile = File(...)):
     
     allowed_extensions = {".pdf", ".docx"}
@@ -31,9 +32,34 @@ async def upload_resume(file: UploadFile = File(...)):
             detail="Uploaded file is empty"
         )
 
+    # Step 1: Extract text
+    try:
+        extracted_text = extract_text(content, extension)
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    # Step 2: Analyze resume using Groq
+    try: 
+        resume_data = analyze_resume(extracted_text)
+        print("\n========== EXTRACTED RESUME ==========")
+        print(resume_data.model_dump_json(indent=2))
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error)
+        )
+
+    # Step 3: Return structured resume data
     return {
         "filename": filename,
-        "content_type": file.content_type,
         "file_size": len(content),
-        "status": "uploaded successfully"
+        "extracted_characters": len(extracted_text),
+        "extracted_text": extracted_text,
+        "resume_data": resume_data.model_dump(mode="json"),
+        "status": "Resume processed successfully"
     }

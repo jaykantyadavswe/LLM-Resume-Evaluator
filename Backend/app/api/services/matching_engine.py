@@ -1,0 +1,410 @@
+
+from app.api.schemas.resume import ResumeData
+from app.api.schemas.job_description import JobDescription
+from app.api.schemas.matching import SkillMatchResult
+
+from app.api.services.resume_normalizer import normalize_skill
+
+
+def get_normalized_key(skill: str | None) -> str | None:
+    if not skill or not skill.strip():
+        return None
+
+    normalized = normalize_skill(skill)
+
+    if not normalized:
+        return None
+
+    return normalized.strip().lower()
+
+
+def unique_normalized_skills(skills: list[str]) -> list[str]:
+    result = []
+    seen = set()
+
+    for skill in skills:
+        key = get_normalized_key(skill)
+
+        if key and key not in seen:
+            seen.add(key)
+            result.append(skill)
+
+    return result
+
+
+
+# --------------------------------------------------
+# 1. Collect all skills from resume
+# --------------------------------------------------
+
+def get_resume_skills(resume: ResumeData) -> set[str]:
+    skills = set()
+
+    # General resume skills
+    for skill in resume.skills:
+        normalized = normalize_skill(skill)
+
+        if normalized:
+            skills.add(normalized.lower())
+
+    # Skills from experience
+    for experience in resume.experience:
+        for skill in experience.technologies:
+            normalized = normalize_skill(skill)
+
+            if normalized:
+                skills.add(normalized.lower())
+
+    # Skills from projects
+    for project in resume.projects:
+        for skill in project.technologies:
+            normalized = normalize_skill(skill)
+
+            if normalized:
+                skills.add(normalized.lower())
+
+    return skills
+
+
+# --------------------------------------------------
+# 2. Calculate skill coverage
+# --------------------------------------------------
+
+def calculate_coverage(matched: int, total: int) -> float:
+
+    if total == 0:
+        return 100.0
+
+    return round((matched / total) * 100, 2)
+
+
+# --------------------------------------------------
+# 3. Collect all skill evidence
+# --------------------------------------------------
+
+import re
+
+
+def contains_skill(text: str, skill: str) -> bool:
+    """
+    Check whether a skill is explicitly mentioned in text.
+    Uses word boundaries to reduce false positives.
+    """
+
+    if not text or not skill:
+        return False
+
+    pattern = rf"(?<!\w){re.escape(skill)}(?!\w)"
+
+    return bool(
+        re.search(pattern, text, re.IGNORECASE)
+    )
+
+
+def collect_skill_evidence(resume: ResumeData) -> dict:
+
+    evidence = {}
+
+    def add_evidence(skill: str, source: str, details: str):
+
+        normalized = normalize_skill(skill)
+
+        if not normalized or not details:
+            return
+
+        key = normalized.lower()
+
+        if key not in evidence:
+            evidence[key] = {
+                "skill": normalized,
+                "evidence": []
+            }
+
+        record = {
+            "evidence_source": source,
+            "evidence_details": details.strip()
+        }
+
+        if record not in evidence[key]["evidence"]:
+            evidence[key]["evidence"].append(record)
+
+    # 1. General resume skills
+    for skill in resume.skills:
+        add_evidence(
+            skill=skill,
+            source="resume_skills",
+            details=skill
+        )
+
+    # 2. Experience evidence
+    for experience in resume.experience:
+
+        context = (
+            f"{experience.role or 'Role'} at "
+            f"{experience.company or 'Company'}"
+        )
+
+        for skill in experience.technologies:
+            add_evidence(
+                skill=skill,
+                source="experience",
+                details=f"{context}: {skill}"
+            )
+
+        # Match technologies against original responsibilities
+        for responsibility in experience.responsibilities:
+
+            for skill in experience.technologies:
+
+                if contains_skill(responsibility, skill):
+                    add_evidence(
+                        skill=skill,
+                        source="experience",
+                        details=responsibility
+                    )
+
+    # 3. Project evidence
+    for project in resume.projects:
+
+        context = project.name or "Project"
+
+        for skill in project.technologies:
+
+            add_evidence(
+                skill=skill,
+                source="project",
+                details=f"{context}: {skill}"
+            )
+
+            if contains_skill(project.description or "", skill):
+                add_evidence(
+                    skill=skill,
+                    source="project",
+                    details=project.description
+                )
+
+    return evidence
+
+
+
+# --------------------------------------------------
+# 4. Get primary evidence for a skill
+# --------------------------------------------------
+
+def get_primary_evidence(
+    evidence_map: dict,
+    skill: str
+) -> dict:
+
+    normalized = normalize_skill(skill)
+
+    if not normalized:
+        return {
+            "evidence_source": None,
+            "evidence_details": None
+        }
+
+    key = normalized.lower()
+
+    skill_data = evidence_map.get(key, {})
+
+    records = skill_data.get("evidence", [])
+
+    if records:
+        return records[0]
+
+    return {
+        "evidence_source": None,
+        "evidence_details": None
+    }
+
+
+# --------------------------------------------------
+# 5. Match resume with job description
+# --------------------------------------------------
+
+def match_resume_with_job(
+    resume: ResumeData,
+    job: JobDescription
+) -> SkillMatchResult:
+
+    # Collect candidate skills and evidence
+    resume_skills = get_resume_skills(resume)
+
+    evidence_map = collect_skill_evidence(resume)
+
+    # Remove duplicate JD skills while preserving order
+    required_skills = unique_normalized_skills(job.required_skills)
+    preferred_skills = unique_normalized_skills(job.preferred_skills)
+
+    alternative_groups = job.alternative_skill_groups
+
+    # --------------------------------------------------
+    # 5.1 Match required skills
+    # --------------------------------------------------
+
+    matched_required = [
+        skill
+        for skill in required_skills
+        if normalize_skill(skill).lower() in resume_skills
+    ]
+
+    missing_required = [
+        skill
+        for skill in required_skills
+        if normalize_skill(skill).lower() not in resume_skills
+    ]
+
+    # --------------------------------------------------
+    # 5.2 Match preferred skills
+    # --------------------------------------------------
+
+    matched_preferred = [
+        skill
+        for skill in preferred_skills
+        if normalize_skill(skill).lower() in resume_skills
+    ]
+
+    missing_preferred = [
+        skill
+        for skill in preferred_skills
+        if normalize_skill(skill).lower() not in resume_skills
+    ]
+
+    # --------------------------------------------------
+    # 5.3 Match alternative skill groups
+    # --------------------------------------------------
+
+    matched_groups = []
+
+    missing_groups = []
+
+    for group in alternative_groups:
+
+        matched_skill = next(
+            (
+                skill
+                for skill in group.alternatives
+                if normalize_skill(skill).lower() in resume_skills
+            ),
+            None
+        )
+
+        if matched_skill:
+
+            evidence = get_primary_evidence(
+                evidence_map,
+                matched_skill
+            )
+
+            matched_groups.append({
+                "group_name": group.group_name,
+                "alternatives": group.alternatives,
+                "matched": True,
+                "matched_skill": matched_skill,
+                "evidence_source": evidence["evidence_source"],
+                "evidence_details": evidence["evidence_details"]
+            })
+
+        else:
+
+            missing_groups.append(group.group_name)
+
+    # --------------------------------------------------
+    # 5.4 Calculate required coverage
+    # --------------------------------------------------
+
+    total_required = (
+        len(required_skills)
+        + len(alternative_groups)
+    )
+
+    total_matched_required = (
+        len(matched_required)
+        + len(matched_groups)
+    )
+
+    required_coverage = calculate_coverage(
+        total_matched_required,
+        total_required
+    )
+
+    # --------------------------------------------------
+    # 5.5 Calculate preferred coverage
+    # --------------------------------------------------
+
+    preferred_coverage = calculate_coverage(
+        len(matched_preferred),
+        len(preferred_skills)
+    )
+
+    # --------------------------------------------------
+    # 5.6 Calculate overall skill score
+    # --------------------------------------------------
+
+    if preferred_skills:
+
+        skill_match_score = round(
+            (required_coverage * 0.70)
+            + (preferred_coverage * 0.30),
+            2
+        )
+
+    else:
+
+        skill_match_score = required_coverage
+
+    # --------------------------------------------------
+    # 5.7 Collect evidence for all JD skills
+    # --------------------------------------------------
+
+    all_job_skills = list(
+        dict.fromkeys(
+            required_skills
+            + preferred_skills
+            + [
+                skill
+                for group in alternative_groups
+                for skill in group.alternatives
+            ]
+        )
+    )
+
+    skill_evidence = []
+
+    for skill in all_job_skills:
+
+        key = normalize_skill(skill).lower()
+        matched = key in resume_skills
+
+        skill_data = evidence_map.get(key, {})
+
+        records = skill_data.get("evidence", []) if matched else []
+
+        skill_evidence.append({
+            "skill": skill,
+            "matched": matched,
+            "evidence": records
+        })
+
+    # --------------------------------------------------
+    # 5.8 Return matching results
+    # --------------------------------------------------
+
+    return SkillMatchResult(
+        matched_required_skills=matched_required,
+        not_evidenced_required_skills=missing_required,
+
+        matched_preferred_skills=matched_preferred,
+        not_evidenced_preferred_skills=missing_preferred,
+
+        matched_alternative_groups=matched_groups,
+        not_evidenced_alternative_groups=missing_groups,
+
+        required_coverage=required_coverage,
+        preferred_coverage=preferred_coverage,
+
+        skill_match_score=skill_match_score,
+
+        skill_evidence=skill_evidence
+    )
