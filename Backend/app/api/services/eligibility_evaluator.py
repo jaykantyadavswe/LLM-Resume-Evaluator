@@ -139,6 +139,16 @@ def evaluate_experience(
             explanation="Could not interpret the experience requirement."
         )
 
+    # No experience records: unverified, not automatically failed
+    if not resume.experience:
+        return ExperienceMatch(
+            candidate_experience=[],
+            required_experience=required,
+            total_experience_months=None,
+            matched=None,
+            explanation="No experience information found in the resume."
+        )
+
     if unknown_duration:
         return ExperienceMatch(
             candidate_experience=candidate_experience,
@@ -147,7 +157,6 @@ def evaluate_experience(
             matched=None,
             explanation="Some experience durations could not be verified."
         )
-
     matched = total_months >= minimum_months
 
     return ExperienceMatch(
@@ -226,4 +235,3 @@ def parse_minimum_experience_months(
         return minimum * 12 if unit.startswith(("year", "yr")) else minimum
 
     return None
-

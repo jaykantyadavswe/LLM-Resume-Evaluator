@@ -32,8 +32,8 @@ class SkillMatchResult(BaseModel):
     matched_alternative_groups: list[AlternativeSkillMatch] = Field(default_factory=list)
     not_evidenced_alternative_groups: list[str] = Field(default_factory=list)
 
-    required_coverage: float
-    preferred_coverage: float
-    skill_match_score: float
+    required_coverage: float | None = None
+    preferred_coverage: float | None = None
+    skill_match_score: float | None = None
 
     skill_evidence: list[SkillEvidence] = Field(default_factory=list)
