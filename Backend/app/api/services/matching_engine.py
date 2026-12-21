@@ -66,7 +66,7 @@ def get_resume_skills(resume: ResumeData) -> set[str]:
     return skills
 
 
-NOSQL_DATABASES = {
+NOSQL_DATABASES = (
     "mongodb",
     "cassandra",
     "couchdb",
@@ -74,7 +74,7 @@ NOSQL_DATABASES = {
     "redis",
     "firebase",
     "firestore",
-}
+)
 
 
 def find_matching_resume_skill(
@@ -260,29 +260,23 @@ def match_resume_with_job(
     job: JobDescription
 ) -> SkillMatchResult:
 
-    # Collect candidate skills and evidence
+    # 1. Collect candidate skills and evidence
     resume_skills = get_resume_skills(resume)
-
     evidence_map = collect_skill_evidence(resume)
 
-    # Remove duplicate JD skills while preserving order
+    # 2. Normalize JD skills and remove duplicates
     required_skills = unique_normalized_skills(job.required_skills)
     preferred_skills = unique_normalized_skills(job.preferred_skills)
 
-    alternative_groups = job.alternative_skill_groups
+    required_groups = [
+        group for group in job.alternative_skill_groups
+        if group.priority == "required"
+    ]
 
-    if total_required == 0:
-        skill_match_score = None
-
-    elif preferred_skills:
-        skill_match_score = round(
-            (required_coverage * 0.70)
-            + (preferred_coverage * 0.30),
-            2
-        )
-
-    else:
-        skill_match_score = required_coverage
+    preferred_groups = [
+        group for group in job.alternative_skill_groups
+        if group.priority == "preferred"
+    ]
 
 
 # --------------------------------------------------
@@ -295,15 +289,13 @@ def match_resume_with_job(
     }
 
     matched_required = [
-        skill
-        for skill, matched_skill in required_matches.items()
-        if matched_skill is not None
+        skill for skill, match in required_matches.items()
+        if match is not None
     ]
 
     missing_required = [
-        skill
-        for skill, matched_skill in required_matches.items()
-        if matched_skill is None
+        skill for skill, match in required_matches.items()
+        if match is None
     ]
 
 
@@ -317,15 +309,13 @@ def match_resume_with_job(
     }
 
     matched_preferred = [
-        skill
-        for skill, matched_skill in preferred_matches.items()
-        if matched_skill is not None
+        skill for skill, match in preferred_matches.items()
+        if match is not None
     ]
 
     missing_preferred = [
-        skill
-        for skill, matched_skill in preferred_matches.items()
-        if matched_skill is None
+        skill for skill, match in preferred_matches.items()
+        if match is None
     ]
 
 
@@ -334,18 +324,22 @@ def match_resume_with_job(
 # --------------------------------------------------
 
     matched_groups = []
-    missing_groups = []
+    missing_required_groups = []
+    missing_preferred_groups = []
 
-    for group in alternative_groups:
+    for group in job.alternative_skill_groups:
 
-        matched_result = next(
-            (
-                (skill, find_matching_resume_skill(skill, resume_skills))
-                for skill in group.alternatives
-                if find_matching_resume_skill(skill, resume_skills) is not None
-            ),
-            None
-        )
+        matched_result = None
+
+        for skill in group.alternatives:
+            actual_resume_skill = find_matching_resume_skill(
+                skill,
+                resume_skills
+            )
+
+            if actual_resume_skill is not None:
+                matched_result = (skill, actual_resume_skill)
+                break
 
         if matched_result:
 
@@ -362,24 +356,35 @@ def match_resume_with_job(
                 "matched": True,
                 "matched_skill": matched_skill,
                 "evidence_source": evidence["evidence_source"],
-                "evidence_details": evidence["evidence_details"]
+                "evidence_details": evidence["evidence_details"],
+                "priority": group.priority,
             })
 
         else:
-            missing_groups.append(group.group_name)
+            if group.priority == "required":
+                missing_required_groups.append(group.group_name)
+            else:
+                missing_preferred_groups.append(group.group_name)
+
+    missing_groups = (
+        missing_required_groups + missing_preferred_groups
+    )
 
     # --------------------------------------------------
     # 5.4 Calculate required coverage
     # --------------------------------------------------
 
+    matched_required_groups = sum(
+        1 for group in matched_groups
+        if group["priority"] == "required"
+    )
+
     total_required = (
-        len(required_skills)
-        + len(alternative_groups)
+        len(required_skills) + len(required_groups)
     )
 
     total_matched_required = (
-        len(matched_required)
-        + len(matched_groups)
+        len(matched_required) + matched_required_groups
     )
 
     required_coverage = calculate_coverage(
@@ -391,17 +396,32 @@ def match_resume_with_job(
     # 5.5 Calculate preferred coverage
     # --------------------------------------------------
 
+    matched_preferred_groups = sum(
+        1 for group in matched_groups
+        if group["priority"] == "preferred"
+    )
+
+    total_preferred = (
+        len(preferred_skills) + len(preferred_groups)
+    )
+
+    total_matched_preferred = (
+        len(matched_preferred) + matched_preferred_groups
+    )
+
     preferred_coverage = calculate_coverage(
-        len(matched_preferred),
-        len(preferred_skills)
+        total_matched_preferred,
+        total_preferred
     )
 
     # --------------------------------------------------
     # 5.6 Calculate overall skill score
     # --------------------------------------------------
 
-    if preferred_skills:
+    if required_coverage is None:
+        skill_match_score = None
 
+    elif preferred_coverage is not None:
         skill_match_score = round(
             (required_coverage * 0.70)
             + (preferred_coverage * 0.30),
@@ -409,7 +429,6 @@ def match_resume_with_job(
         )
 
     else:
-
         skill_match_score = required_coverage
 
     
@@ -423,7 +442,7 @@ def match_resume_with_job(
             + preferred_skills
             + [
                 skill
-                for group in alternative_groups
+                for group in job.alternative_skill_groups
                 for skill in group.alternatives
             ]
         )
@@ -440,17 +459,15 @@ def match_resume_with_job(
 
         matched = actual_resume_skill is not None
 
-        skill_data = evidence_map.get(
-            actual_resume_skill,
-            {}
-        ) if matched else {}
-
-        records = skill_data.get("evidence", [])
+        skill_data = (
+            evidence_map.get(actual_resume_skill, {})
+            if matched else {}
+        )
 
         skill_evidence.append({
             "skill": skill,
             "matched": matched,
-            "evidence": records
+            "evidence": skill_data.get("evidence", [])
         })
 
     # --------------------------------------------------
@@ -467,9 +484,15 @@ def match_resume_with_job(
         matched_alternative_groups=matched_groups,
         not_evidenced_alternative_groups=missing_groups,
 
+        not_evidenced_required_alternative_groups=(
+            missing_required_groups
+        ),
+        not_evidenced_preferred_alternative_groups=(
+            missing_preferred_groups
+        ),
+
         required_coverage=required_coverage,
         preferred_coverage=preferred_coverage,
-
         skill_match_score=skill_match_score,
 
         skill_evidence=skill_evidence

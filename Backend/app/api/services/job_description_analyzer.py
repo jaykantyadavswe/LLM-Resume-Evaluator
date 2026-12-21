@@ -71,6 +71,39 @@ def analyze_job_description(description: str) -> JobDescription:
         20. Never discard an alternative technology merely because
             another technology appears first.
 
+
+ALTERNATIVE SKILL GROUP PRIORITY RULES:
+
+1. Every alternative skill group must have a priority field.
+
+2. Set priority to "required" when the job description explicitly
+   makes the group a mandatory requirement.
+
+3. Set priority to "preferred" when the group is described as
+   preferred, desirable, a plus, or nice to have.
+
+4. Examples:
+   - "Experience with FastAPI or Flask is required."
+     -> group_name: "Backend Framework"
+     -> alternatives: ["FastAPI", "Flask"]
+     -> priority: "required"
+
+   - "AWS or Azure experience is a plus."
+     -> group_name: "Cloud Platform"
+     -> alternatives: ["AWS", "Azure"]
+     -> priority: "preferred"
+
+5. Do not classify a group as required merely because it appears
+   under a general technical skills section.
+
+6. Do not duplicate alternative skills in required_skills or
+   preferred_skills.
+
+7. If the description does not establish whether an alternative
+   group is required or preferred, do not guess. Exclude it from
+   alternative_skill_groups.
+
+
     """
 
     user_prompt = f"""

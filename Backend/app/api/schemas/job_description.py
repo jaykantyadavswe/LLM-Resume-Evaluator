@@ -1,10 +1,13 @@
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
 class AlternativeSkillGroup(BaseModel):
     group_name: str
     alternatives: list[str] = Field(default_factory=list)
+    priority: Literal["required", "preferred"] = "required"
 
 
 class JobDescription(BaseModel):

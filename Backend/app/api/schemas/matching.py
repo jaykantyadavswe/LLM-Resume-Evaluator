@@ -1,6 +1,6 @@
 
 from pydantic import BaseModel, Field
-
+from typing import Literal
 
 class EvidenceRecord(BaseModel):
     evidence_source: str
@@ -20,6 +20,7 @@ class AlternativeSkillMatch(BaseModel):
     matched_skill: str | None = None
     evidence_source: str | None = None
     evidence_details: str | None = None
+    priority: Literal["required", "preferred"] = "required"
 
 
 class SkillMatchResult(BaseModel):
@@ -37,3 +38,5 @@ class SkillMatchResult(BaseModel):
     skill_match_score: float | None = None
 
     skill_evidence: list[SkillEvidence] = Field(default_factory=list)
+    not_evidenced_required_alternative_groups: list[str] = Field(default_factory=list)
+    not_evidenced_preferred_alternative_groups: list[str] = Field(default_factory=list)
