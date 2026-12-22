@@ -53,8 +53,8 @@ def evaluate_candidate(
         skill_weight=round((0.60 / total_weight) * 100, 2),
 
         education_score=(
-            100 if education_status else 0
-            if education_status is not None
+            100 if education_status is True
+            else 0 if education_status is False
             else None
         ),
         education_weight=(
@@ -64,8 +64,8 @@ def evaluate_candidate(
         ),
 
         experience_score=(
-            100 if experience_status else 0
-            if experience_status is not None
+            100 if experience_status is True
+            else 0 if experience_status is False
             else None
         ),
         experience_weight=(

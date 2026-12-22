@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Form, HTTPException, Depends
+from app.api.dependencies.auth import get_current_user, require_trusted_origin
+from app.db.models import User
 
 from app.api.services.job_description_analyzer import (
     analyze_job_description
@@ -10,8 +12,14 @@ router = APIRouter(
 )
 
 
-@router.post("/analyze")
-async def analyze_job(description: str = Form(...)):
+@router.post(
+    "/analyze",
+    dependencies=[Depends(require_trusted_origin)],
+)
+async def analyze_job(
+    description: str = Form(...),
+    user: User = Depends(get_current_user),
+):
 
     if not description.strip():
         raise HTTPException(

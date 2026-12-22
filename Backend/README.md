@@ -1,161 +1,100 @@
-# LLM Resume Evaluator
+# Resume Evaluator API
 
-A resume-evaluation project currently in its backend prototype stage. The
-FastAPI service provides health endpoints and a resume upload endpoint for PDF
-and DOCX files. A text-extraction helper is present; LLM-based resume parsing,
-job matching, scoring, and a frontend are not yet connected to the upload flow.
+FastAPI service for parsing resumes and job descriptions, matching candidate
+evidence to role requirements, and returning a structured evaluation.
 
-## Current Features
+## Requirements
 
-- FastAPI application with OpenAPI documentation
-- Health-check routes
-- Resume upload endpoint accepting PDF and DOCX extensions
-- Empty-upload validation
-- PDF and DOCX text-extraction helper
+- Python 3.11 or newer
+- UV
+- A Groq API key
 
-The upload route currently returns file metadata and an upload status. It does
-not yet call the text-extraction helper, store the uploaded file, or evaluate
-the resume.
+Create `Backend/.env` and set your Groq API key:
 
-## Technology
-
-- Python 3.11
-- FastAPI and Uvicorn
-- Pydantic Settings
-- PyMuPDF for PDF text extraction
-- python-docx for DOCX text extraction
-- UV for Python dependencies and environment management
-
-## Project Structure
-
-```text
-LLM_RESUME_Evaluator/
-├── Backend/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── routes/
-│   │   │   │   └── resume.py
-│   │   │   └── services/
-│   │   │       └── file_extractor.py
-│   │   └── main.py
-│   ├── pyproject.toml
-│   └── uv.lock
-├── Frontend/   # No frontend package manifest is present yet
-└── README.md
+```dotenv
+GROQ_API_KEY=your_groq_api_key
 ```
 
-## Prerequisites
+The default database is SQLite at `Backend/resume_evaluator.db`. Set
+`DATABASE_URL` to a PostgreSQL connection URL to use PostgreSQL. The default
+development CORS origins are `http://localhost:5173` and
+`http://127.0.0.1:5173`; configure `FRONTEND_ORIGINS` as a comma-separated list
+when they differ.
 
-- Windows, macOS, or Linux
-- Python 3.11
-- [UV](https://docs.astral.sh/uv/)
+Session settings can also be overridden with `SESSION_COOKIE_NAME`,
+`SESSION_EXPIRY_DAYS`, `COOKIE_SECURE`, and `COOKIE_SAMESITE`. The defaults are
+a 14-day session, an HttpOnly cookie, `COOKIE_SECURE=false`, and
+`COOKIE_SAMESITE=lax`; use secure cookie settings with HTTPS in production.
 
-No LLM API key is required by the current backend implementation.
+Do not commit API keys or real candidate data.
 
-## Setup and Run
-
-From the project root, install the backend dependencies and start the API:
+## Setup and run
 
 ```powershell
 cd Backend
 uv sync
+uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```
 
-When the server starts, open:
+API docs are available at `http://127.0.0.1:8000/docs`; health is available at
+`http://127.0.0.1:8000/health`.
 
-- `http://127.0.0.1:8000/` — API welcome response
-- `http://127.0.0.1:8000/health` — health check
-- `http://127.0.0.1:8000/docs` — interactive Swagger UI
+## Endpoints
 
-### Current setup caveat
+| Method | Path | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/` | — | Welcome message and service status |
+| `GET` | `/health` | — | Health status |
+| `POST` | `/auth/signup` | JSON `full_name`, `email`, and `password` | Creates the account, sets a session cookie, and returns the user |
+| `POST` | `/auth/signin` | JSON `email` and `password` | Starts a session and returns the user |
+| `POST` | `/auth/logout` | Current session cookie, if present | Invalidates the session and clears the cookie |
+| `GET` | `/auth/me` | Valid session cookie | Current user |
+| `POST` | `/resume/upload` | Multipart field `file` (PDF or DOCX) | Filename, size, extracted text, and structured resume data |
+| `POST` | `/job-description/analyze` | Multipart field `description` | Structured job title, skills, requirements, and responsibilities |
+| `POST` | `/evaluation/analyze` | Multipart fields `resume_file` (PDF or DOCX) and `job_description` | Evaluation, score breakdown, eligibility, skill matches, and evidence |
+| `GET` | `/evaluations/history` | Optional `limit`, `offset`, and `search` query parameters | Signed-in user's saved assessments |
+| `GET` | `/evaluations/history/{record_id}` | UUID path parameter | One saved assessment and its full evaluation |
+| `DELETE` | `/evaluations/history/{record_id}` | UUID path parameter | Deletes one of the signed-in user's assessments |
+| `GET` | `/evaluations/usage` | Valid session cookie | Signed-in user's totals, score average, and recent activity |
 
-`main.py` and the resume route import `app.services.file_extractor`, but the
-extractor currently lives at `app.api.services.file_extractor`. Align these
-imports before running the server if Python reports that the module cannot be
-found.
+The evaluation route extracts and analyzes both inputs, then runs the matching
+and scoring services. It returns an evaluation response with the uploaded
+filename and completion status. The standalone resume and job-description
+routes return structured extraction results for workflows that need them
+independently.
 
-## API Endpoints
+All resume, job-description, evaluation, history, and usage endpoints require a
+valid signed-in session. Signup and signin create a server-side session and set
+an HttpOnly cookie. Assessment history and usage data are scoped to the current
+account. Signup passwords must be at least 12 characters.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/` | Returns a welcome message and running status |
-| `GET` | `/health` | Returns the service health status |
-| `POST` | `/resume/upload` | Accepts a PDF or DOCX upload and returns file metadata |
+## Evaluation behavior
 
-### Upload a resume
+The matching service compares required, preferred, and alternative skills with
+resume evidence. Education and experience are assessed separately. The scoring
+service weights skills at 60%, education at 20%, and experience at 20%, then
+normalizes weights when an eligibility result is unavailable. The response
+includes unverified criteria and whether the score is provisional or complete.
 
-The upload endpoint expects a multipart form field named `file`. Swagger UI at
-`/docs` can also be used to try the endpoint.
+## CORS
 
-Example with `curl`:
+The development CORS allowlist currently includes:
 
-```powershell
-curl.exe -X POST "http://127.0.0.1:8000/resume/upload" `
-  -F "file=@C:\path\to\resume.pdf"
-```
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
 
-The endpoint rejects unsupported file extensions and empty uploads. A
-successful response includes the filename, content type, file size in bytes,
-and upload status. Uploaded content is not currently saved.
+Add the deployed frontend origin to the allowlist before hosting the frontend
+elsewhere.
 
-## Text Extraction Helper
+## Privacy and production readiness
 
-`extract_text(file_bytes, extension)` in
-`Backend/app/api/services/file_extractor.py` supports `.pdf` and `.docx`.
-It extracts text from PDF pages and from DOCX paragraphs and tables. It raises
-an error for unsupported formats or documents with no readable text. The
-current upload route does not yet invoke this helper.
-
-## Planned Development
-
-Potential next steps for the project:
-
-1. Connect the upload route to the text-extraction helper.
-2. Add request size limits and robust handling for malformed documents.
-3. Define Pydantic schemas for parsed resumes and evaluation results.
-4. Add job-description input and an LLM-based matching service.
-5. Add human review and safeguards against relying solely on automated scores.
-6. Build a frontend for uploading resumes and viewing evaluation results.
-7. Add automated tests for API validation and document extraction.
-
-## Interview Questions and Answers
-
-### 1. Why use FastAPI for this service?
-
-FastAPI provides typed request handling, automatic OpenAPI documentation, and
-an asynchronous-friendly framework for building Python APIs.
-
-### 2. Why accept uploads as `UploadFile`?
-
-`UploadFile` supports multipart uploads and exposes file content for processing
-without requiring the application to represent the entire request as a plain
-string.
-
-### 3. Why validate a file extension?
-
-Extension validation provides an initial allowlist of supported formats. It
-does not prove that the file content is valid, so production systems should
-also validate content, set upload limits, and handle parser errors.
-
-### 4. How does the extractor handle PDF and DOCX differently?
-
-It uses PyMuPDF to read text from PDF pages and python-docx to read paragraphs
-and tables from DOCX files.
-
-### 5. Why should an LLM resume score not be the only hiring decision?
-
-Extraction can be incomplete, model output can be inaccurate, and scoring may
-introduce bias. Results should be explainable, tested, and reviewed by people.
-
-### 6. What would you add before deploying this API?
-
-Add authentication and authorization, upload size limits, content validation,
-malware scanning where appropriate, safe temporary-file handling, structured
-error responses, logging, tests, and privacy-conscious retention policies.
-
-## Privacy Note
-
-Resumes contain personal information. Use test documents while developing,
-avoid uploading real candidate data to services without authorization, and
-define retention and access controls before storing or processing resumes.
+Resumes contain personal information. Uploaded resume content is processed in
+memory. The API provides basic authentication and account-scoped assessment
+history, but it does not include enterprise controls such as multi-factor
+authentication, account recovery, rate limiting, configurable retention
+policies, or configurable upload limits (the current maximum is 10 MB per
+resume). Completed evaluation records are stored
+in the configured database until deleted. Define appropriate access, retention,
+and privacy controls before using candidate data in a deployed service. Use
+human review; do not rely solely on an automated score for hiring decisions.
