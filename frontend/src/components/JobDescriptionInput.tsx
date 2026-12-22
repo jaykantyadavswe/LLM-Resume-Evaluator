@@ -1,26 +1,31 @@
-
 interface JobDescriptionInputProps {
   value: string;
   onChange: (value: string) => void;
+  disabled?: boolean;
 }
 
-const JobDescriptionInput = ({
-  value,
-  onChange,
-}: JobDescriptionInputProps) => {
+const JobDescriptionInput = ({ value, onChange, disabled = false }: JobDescriptionInputProps) => {
   return (
-    <div>
-      <h2 className="mb-3 text-lg font-semibold">
-        2. Enter job description
-      </h2>
-
-      <textarea
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder="Paste the complete job description here..."
-        rows={9}
-        className="w-full resize-y rounded-xl border border-slate-300 p-4 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-      />
+    <div className="form-field job-description-field">
+      <div className="field-heading">
+        <span className="step-number">02</span>
+        <div>
+          <h3>Add the job description</h3>
+          <p>We’ll compare the candidate against the role requirements.</p>
+        </div>
+      </div>
+      <div className="textarea-wrap">
+        <textarea
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={disabled}
+          placeholder="Paste the job description here — responsibilities, qualifications, and skills..."
+          rows={7}
+          aria-label="Job description"
+        />
+        <span className="character-count">{value.length.toLocaleString()} characters</span>
+      </div>
+      <p className="field-footnote">Include required and preferred skills for a more useful comparison.</p>
     </div>
   );
 };
